@@ -193,3 +193,8 @@ Chain `arithmetic-opt` with upstream `mlir-opt` and `mlir-runner` to execute fus
       -entry-point-result=i32 \
       --shared-libs=$HOME/mlir/llvm-project/build/lib/libmlir_runner_utils.so,$HOME/mlir/llvm-project/build/lib/libmlir_c_runner_utils.so
 ```
+
+### Python Bindings
+   ```bash
+  PYTHONPATH=build/python_packages/arithmeticops python3 test/fusedAddMul.py
+  ```

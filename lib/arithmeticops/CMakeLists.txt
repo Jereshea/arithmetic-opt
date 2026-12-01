@@ -18,4 +18,5 @@ add_mlir_dialect_library(MLIRArithmeticOps
         MLIRFuncDialect
         MLIRTransforms
         MLIRArithDialect
+        MLIRTensorDialect
         )
