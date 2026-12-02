@@ -7,7 +7,8 @@ An end-to-end **MLIR example repository** and custom out-of-tree **MLIR sample d
 - **Operator Fusion Pass (`--fuse-arithmetic-ops`):** Pattern-based graph fusion combining `arithmeticops.mul` + `arithmeticops.add` into a single `arithmeticops.fusedaddmul` operation.
 - **Folding & Canonicalization (`--canonicalize`):** Hybrid in-place constant/identity folding (`hasFolder = 1`) and structural `OpRewritePattern` canonicalization (`hasCanonicalizer = 1`).
 - **Progressive Dialect Lowering (`--convert-arithmeticops-to-arith`):** Dialect conversion to standard `arith` and `tensor` dialects, plus end-to-end lowering to LLVM IR (`mlir-runner`).
-- **Regression Testing:** Automated `llvm-lit` + `FileCheck` test suite.
+- **Out-of-Tree Plugin & Python JIT Execution:** Shared `ArithmeticOpsPlugin.so` loaded into upstream MLIR Python bindings (`ExecutionEngine`) and numerically cross-verified against PyTorch.
+- **Regression Testing:** Unified `llvm-lit` + `FileCheck` test suite covering both `.mlir` IR transformations and `.py` JIT execution tests.
 
 > New to MLIR? See **[GUIDE.md](https://github.com/Jereshea/arithmetic-opt/blob/main/GUIDE.md)** for a step-by-step walkthrough of TableGen (`mlir-tblgen`), C++ dialect/op registration, folding, canonicalization, operator fusion, lowering passes, and CMake setup.
 
@@ -38,22 +39,32 @@ arithmetic-opt/
 ├── lib/
 │   └── arithmeticops/
 │       ├── arithmetic.cpp          # Dialect initialization & registration (with Arith/Tensor dependentDialects)
-│       ├── arithmeticop.cpp        # Operation definitions, fold() methods, and OpRewritePatterns
+│       ├── arithmeticop.cpp          # Operation definitions, fold() methods, and OpRewritePatterns
 │       ├── ArithmeticOpsFusion.cpp # OpRewritePatterns fusing mul + add -> fusedaddmul
 │       ├── ArithmeticOpsLowering.cpp # OpConversionPatterns (add, mul, addcmul, fusedaddmul -> arith & tensor dialects)
 │       ├── Passes.cpp              # FuseArithmeticOpsPass & ConvertArithmeticOpsToArithPass implementations
 │       └── CMakeLists.txt          # MLIRArithmeticOps static library target
+├── plugin/
+│   ├── ArithmeticOpsPlugin.cpp     # Out-of-tree DialectPlugin & PassPlugin entry points (ArithmeticOpsPlugin.so)
+│   └── CMakeLists.txt              # Shared plugin library target
 ├── lit_tests/
 │   ├── CMakeLists.txt              # Configures lit.site.cfg.py and check-arithmetic target
-│   ├── lit.cfg.py                  # llvm-lit suite configuration (ShTest & tool substitutions)
+│   ├── lit.cfg.py                  # llvm-lit suite configuration (.mlir & .py tests, PYTHONPATH, tool substitutions)
 │   ├── lit.site.cfg.py.in          # CMake template for build-time paths
-│   ├── add.mlir                    # FileCheck regression tests for scalar/tensor add lowering
-│   ├── mul.mlir                    # FileCheck regression tests for scalar/tensor mul lowering
-│   ├── addcmul.mlir                # FileCheck regression tests for tensor addcmul lowering
-│   ├── fuse_addmul.mlir            # FileCheck regression tests for mul + add -> fusedaddmul fusion & lowering
-│   ├── canonicalize_add.mlir       # FileCheck tests for addop folding (x + 0) & AddSelf (x + x -> x * 2)
-│   ├── canonicalize_mul.mlir       # FileCheck tests for mulop folding (x * 1 -> x, x * 0 -> 0)
-│   └── canonicalize_addcmul.mlir   # FileCheck tests for addcmulop folding & structural canonicalization
+│   ├── mlir/                       # FileCheck IR regression tests
+│   │   ├── add.mlir                # Scalar/tensor add lowering tests
+│   │   ├── mul.mlir                # Scalar/tensor mul lowering tests
+│   │   ├── addcmul.mlir            # Tensor addcmul lowering tests
+│   │   ├── fuse_addmul.mlir        # mul + add -> fusedaddmul fusion & lowering tests
+│   │   ├── canonicalize_add.mlir   # addop folding (x + 0) & AddSelf (x + x -> x * 2) tests
+│   │   ├── canonicalize_mul.mlir   # mulop folding (x * 1 -> x, x * 0 -> 0) tests
+│   │   └── canonicalize_addcmul.mlir # addcmulop folding & structural canonicalization tests
+│   └── python/                     # Upstream MLIR Python ExecutionEngine JIT + PyTorch verification tests
+│       ├── add.py                  # Scalar/tensor add JIT execution & PyTorch check
+│       ├── mul.py                  # Scalar/tensor mul JIT execution & PyTorch check
+│       ├── addcmul.py              # Tensor addcmul JIT execution & PyTorch check
+│       ├── fusedAddMul.py          # Direct fusedaddmul JIT execution & PyTorch check
+│       └── add_mul_fusion.py       # End-to-end fusion pass + JIT execution & PyTorch check
 └── tools/
     ├── arithmetic-opt.cpp          # Standalone MLIR optimizer driver
     └── CMakeLists.txt              # arithmetic-opt executable target
@@ -82,9 +93,9 @@ Canonicalization uses a **hybrid `fold()` + `OpRewritePattern` architecture**:
 
 ## Prerequisites
 
-* **LLVM / MLIR** built from source or installed (with `MLIRConfig.cmake`, `LLVMConfig.cmake`, `llvm-lit`, `FileCheck`, and `mlir-runner`)
-* **CMake** (>= 3.20)
-* **Ninja** or **Make** build system and a C++17-compatible compiler (`g++` or `clang++`)
+* **LLVM / MLIR** built from source with Python bindings enabled (`-DMLIR_ENABLE_BINDINGS_PYTHON=ON`, providing `MLIRConfig.cmake`, `LLVMConfig.cmake`, `llvm-lit`, `FileCheck`, `mlir-runner`, and `mlir_core`)
+* **CMake** (>= 3.20), **Ninja** or **Make**, and a C++17-compatible compiler (`g++` or `clang++`)
+* **Python 3** with `numpy` and `torch` (used in `lit_tests/python/` for numerical verification against JIT-compiled MLIR)
 
 ---
 
@@ -99,7 +110,7 @@ cmake .. \
   -DMLIR_DIR=$HOME/mlir/llvm-project/build/lib/cmake/mlir \
   -DLLVM_DIR=$HOME/mlir/llvm-project/build/lib/cmake/llvm
 
-cmake --build . --target arithmetic-opt
+cmake --build . --target arithmetic-opt ArithmeticOpsPlugin
 ```
 
 *(Note: Ensure `-DMLIR_DIR` and `-DLLVM_DIR` point to the LLVM/MLIR build containing `llvm-lit` and `FileCheck` so `lit.site.cfg.py` resolves `LLVM_TOOLS_BINARY_DIR` automatically.)*
@@ -108,39 +119,38 @@ cmake --build . --target arithmetic-opt
 
 ## Running `lit` Regression Tests (`lit_tests/`)
 
-Automated fusion, canonicalization, and lowering tests live in `lit_tests/` and use `llvm-lit` + `FileCheck` to verify IR transformations across all test files.
+Both C++ IR transformation tests (`lit_tests/mlir/*.mlir`) and Python JIT execution tests (`lit_tests/python/*.py`) are unified under `llvm-lit` and `FileCheck`.
 
 ### 1. Build and Run the Full `lit` Test Suite via CMake
 
-From inside `build/` (automatically recompiles `arithmetic-opt` if C++ files changed):
+From inside `build/` (automatically rebuilds `arithmetic-opt` and `ArithmeticOpsPlugin.so` if C++ sources changed):
 
 ```bash
 cmake --build . --target check-arithmetic
 ```
 
-### 2. Run `llvm-lit` Directly (Fast Iteration on `.mlir` Tests)
+### 2. Run `llvm-lit` Directly (Fast Iteration)
 
 Once `build/lit_tests/lit.site.cfg.py` has been generated by CMake, you can invoke `llvm-lit` directly from `build/` without triggering a CMake rebuild:
 
 ```bash
-# Run all tests in lit_tests/ (fusion + lowering + canonicalization) with verbose output
+# Run all tests in lit_tests/ (both mlir/ and python/) with verbose output
 $HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/
 
-# Run individual fusion, canonicalization, or lowering test files
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/fuse_addmul.mlir
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/canonicalize_add.mlir
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/canonicalize_mul.mlir
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/canonicalize_addcmul.mlir
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/add.mlir
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/mul.mlir
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/addcmul.mlir
+# Run only MLIR IR tests or only Python JIT tests
+$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/mlir/
+$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/python/
+
+# Run individual test files
+$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/mlir/fuse_addmul.mlir
+$HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/python/add_mul_fusion.py
 ```
 
 ### 3. Run an Individual `FileCheck` Pipeline Manually
 
 ```bash
-./bin/arithmetic-opt ../lit_tests/canonicalize_addcmul.mlir --canonicalize \
-  | $HOME/mlir/llvm-project/build/bin/FileCheck ../lit_tests/canonicalize_addcmul.mlir
+./bin/arithmetic-opt ../lit_tests/mlir/canonicalize_addcmul.mlir --canonicalize \
+  | $HOME/mlir/llvm-project/build/bin/FileCheck ../lit_tests/mlir/canonicalize_addcmul.mlir
 ```
 
 ---
@@ -152,7 +162,7 @@ $HOME/mlir/llvm-project/build/bin/llvm-lit -v lit_tests/addcmul.mlir
 Combine eligible `arithmeticops.mul` and `arithmeticops.add` pairs into `arithmeticops.fusedaddmul`:
 
 ```bash
-./build/bin/arithmetic-opt lit_tests/fuse_addmul.mlir --fuse-arithmetic-ops
+./build/bin/arithmetic-opt lit_tests/mlir/fuse_addmul.mlir --fuse-arithmetic-ops
 ```
 
 ### 2. Run Canonicalization (`--canonicalize`)
@@ -160,9 +170,9 @@ Combine eligible `arithmeticops.mul` and `arithmeticops.add` pairs into `arithme
 Simplify algebraic identities and fold constant zero/one operands across `add`, `mul`, and `addcmul`:
 
 ```bash
-./build/bin/arithmetic-opt lit_tests/canonicalize_add.mlir --canonicalize
-./build/bin/arithmetic-opt lit_tests/canonicalize_mul.mlir --canonicalize
-./build/bin/arithmetic-opt lit_tests/canonicalize_addcmul.mlir --canonicalize
+./build/bin/arithmetic-opt lit_tests/mlir/canonicalize_add.mlir --canonicalize
+./build/bin/arithmetic-opt lit_tests/mlir/canonicalize_mul.mlir --canonicalize
+./build/bin/arithmetic-opt lit_tests/mlir/canonicalize_addcmul.mlir --canonicalize
 ```
 
 ### 3. Fuse, Canonicalize, and Lower `arithmeticops` to Standard `arith` & `tensor` Dialects
@@ -170,7 +180,7 @@ Simplify algebraic identities and fold constant zero/one operands across `add`, 
 Run `--fuse-arithmetic-ops` and `--canonicalize` first to simplify and fuse operations, then convert remaining `arithmeticops` operations into `arith` and `tensor` dialect ops:
 
 ```bash
-./build/bin/arithmetic-opt lit_tests/fuse_addmul.mlir \
+./build/bin/arithmetic-opt lit_tests/mlir/fuse_addmul.mlir \
   --fuse-arithmetic-ops \
   --canonicalize \
   --convert-arithmeticops-to-arith
@@ -181,7 +191,7 @@ Run `--fuse-arithmetic-ops` and `--canonicalize` first to simplify and fuse oper
 Chain `arithmetic-opt` with upstream `mlir-opt` and `mlir-runner` to execute fused scalar IR directly on the CPU:
 
 ```bash
-./build/bin/arithmetic-opt lit_tests/fuse_addmul.mlir \
+./build/bin/arithmetic-opt lit_tests/mlir/fuse_addmul.mlir \
   --fuse-arithmetic-ops \
   --convert-arithmeticops-to-arith \
   | $HOME/mlir/llvm-project/build/bin/mlir-opt \
@@ -194,7 +204,16 @@ Chain `arithmetic-opt` with upstream `mlir-opt` and `mlir-runner` to execute fus
       --shared-libs=$HOME/mlir/llvm-project/build/lib/libmlir_runner_utils.so,$HOME/mlir/llvm-project/build/lib/libmlir_c_runner_utils.so
 ```
 
-### Python Bindings
-   ```bash
-  PYTHONPATH=build/python_packages/arithmeticops python3 test/fusedAddMul.py
-  ```
+---
+
+## Python Bindings & JIT Execution (`lit_tests/python/`)
+
+Rather than maintaining custom `nanobind` bindings, the Python test suite uses **upstream MLIR Python bindings** (`mlir.ir`, `mlir.passmanager`, `mlir.execution_engine`, `mlir.runtime`) and loads `build/lib/ArithmeticOpsPlugin.so` via MLIR's standard C-ABI plugin hooks (`mlirGetDialectPluginInfo` and `mlirGetPassPluginInfo`). Each test lowers `arithmeticops` IR to LLVM, executes it via `ExecutionEngine`, and numerically cross-checks scalar (`i32`, `f32`) and tensor outputs against **PyTorch** (`torch.equal` / `torch.allclose`).
+
+To run an individual Python test directly with `FileCheck`:
+
+```bash
+PYTHONPATH=$HOME/mlir/llvm-project/build/tools/mlir/python_packages/mlir_core \
+  python lit_tests/python/add_mul_fusion.py | \
+  $HOME/mlir/llvm-project/build/bin/FileCheck lit_tests/python/add_mul_fusion.py
+```

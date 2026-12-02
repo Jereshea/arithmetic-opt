@@ -1,23 +1,23 @@
 // RUN: arithmetic-opt %s --fuse-arithmetic-ops | FileCheck %s
 
-// 1. Positive test: single-use add + mul -> fused_add_mul (scalar f32)
+// 1. Positive test: single-use add + mul -> fusedaddmul (scalar f32)
 // CHECK-LABEL: func.func @test_fuse_scalar
 func.func @test_fuse_scalar(%a: f32, %b: f32, %c: f32) -> f32 {
   // CHECK-NOT: "arithmeticops.add"
   // CHECK-NOT: arithmeticops.mul
-  // CHECK: %[[RES:.*]] = "arithmeticops.fused_add_mul"(%arg0, %arg1, %arg2) : (f32, f32, f32) -> f32
+  // CHECK: %[[RES:.*]] = "arithmeticops.fusedaddmul"(%arg0, %arg1, %arg2) : (f32, f32, f32) -> f32
   // CHECK: return %[[RES]] : f32
   %0 = "arithmeticops.add"(%a, %b) : (f32, f32) -> f32
   %1 = arithmeticops.mul %0 * %c : f32
   return %1 : f32
 }
 
-// 2. Commutative test: c * (a + b) -> fused_add_mul(a, b, c)
+// 2. Commutative test: c * (a + b) -> fusedaddmul(a, b, c)
 // CHECK-LABEL: func.func @test_fuse_commutative
 func.func @test_fuse_commutative(%a: i32, %b: i32, %c: i32) -> i32 {
   // CHECK-NOT: "arithmeticops.add"
   // CHECK-NOT: arithmeticops.mul
-  // CHECK: %[[RES:.*]] = "arithmeticops.fused_add_mul"(%arg0, %arg1, %arg2) : (i32, i32, i32) -> i32
+  // CHECK: %[[RES:.*]] = "arithmeticops.fusedaddmul"(%arg0, %arg1, %arg2) : (i32, i32, i32) -> i32
   // CHECK: return %[[RES]] : i32
   %0 = "arithmeticops.add"(%a, %b) : (i32, i32) -> i32
   %1 = arithmeticops.mul %c * %0 : i32
@@ -29,7 +29,7 @@ func.func @test_fuse_commutative(%a: i32, %b: i32, %c: i32) -> i32 {
 func.func @test_no_fuse_multi_use(%a: f32, %b: f32, %c: f32) -> (f32, f32) {
   // CHECK: %[[SUM:.*]] = "arithmeticops.add"(%arg0, %arg1) : (f32, f32) -> f32
   // CHECK: %[[PROD:.*]] = arithmeticops.mul %[[SUM]] * %arg2 : f32
-  // CHECK-NOT: "arithmeticops.fused_add_mul"
+  // CHECK-NOT: "arithmeticops.fusedaddmul"
   // CHECK: return %[[SUM]], %[[PROD]] : f32, f32
   %0 = "arithmeticops.add"(%a, %b) : (f32, f32) -> f32
   %1 = arithmeticops.mul %0 * %c : f32
