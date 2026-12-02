@@ -65,6 +65,7 @@ def run_add_case(dtype_name: str, shape=None):
             def add_fn(lhs, rhs):
                 return [arithmeticops.addop(lhs, rhs).result]
 
+        # This is required for ExecutionEngine.invoke to pass MemRef structs safely.
         add_fn.func_op.attributes["llvm.emit_c_interface"] = UnitAttr.get()
 
         # 3. Choose lowering pipeline (Scalar vs. Tensor bufferization)
