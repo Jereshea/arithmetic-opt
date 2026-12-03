@@ -210,6 +210,8 @@ Chain `arithmetic-opt` with upstream `mlir-opt` and `mlir-runner` to execute fus
 
 Rather than maintaining custom `nanobind` bindings, the Python test suite uses **upstream MLIR Python bindings** (`mlir.ir`, `mlir.passmanager`, `mlir.execution_engine`, `mlir.runtime`) and loads `build/lib/ArithmeticOpsPlugin.so` via MLIR's standard C-ABI plugin hooks (`mlirGetDialectPluginInfo` and `mlirGetPassPluginInfo`). Each test lowers `arithmeticops` IR to LLVM, executes it via `ExecutionEngine`, and numerically cross-checks scalar (`i32`, `f32`) and tensor outputs against **PyTorch** (`torch.equal` / `torch.allclose`).
 
+> New to MLIR? See **[PYTHON_BINDINGS.md](https://github.com/Jereshea/arithmetic-opt/blob/main/PYTHON_BINDINGS.md)** for a step-by-step walkthrough.
+
 To run an individual Python test directly with `FileCheck`:
 
 ```bash
