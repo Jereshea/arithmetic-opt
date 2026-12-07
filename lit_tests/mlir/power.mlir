@@ -149,6 +149,17 @@ func.func @test_power_i64_to_i32(%self: tensor<4xi64>, %exp: i64) -> tensor<4xi3
   return %0 : tensor<4xi32>
 }
 
+// Case B(v): Negative dense tensor integer exponent with integer output -> allowed (matches torch.pow A15)
+// CHECK-LABEL: func.func @test_power_neg_tensor_exp
+// CHECK-SAME: (%[[SELF:.*]]: tensor<4xi32>)
+func.func @test_power_neg_tensor_exp(%self: tensor<4xi32>) -> tensor<4xi32> {
+  // CHECK: %[[EXP:.*]] = arith.constant dense<[1, -2, 3, 4]> : tensor<4xi32>
+  // CHECK: %[[RES:.*]] = math.ipowi %[[SELF]], %[[EXP]] : tensor<4xi32>
+  // CHECK: return %[[RES]] : tensor<4xi32>
+  %exp = arith.constant dense<[1, -2, 3, 4]> : tensor<4xi32>
+  %0 = "arithmeticops.power"(%self, %exp) : (tensor<4xi32>, tensor<4xi32>) -> tensor<4xi32>
+  return %0 : tensor<4xi32>
+}
 // -----
 
 // Invalid float base with integer output -> rejected by verifier
@@ -173,5 +184,33 @@ func.func @test_power_invalid_float_exp_to_int(%self: tensor<4xi32>, %exp: f32) 
 func.func @test_power_invalid_shape_mismatch(%self: tensor<4xf32>, %exp: tensor<2xf32>) -> tensor<4xf32> {
   // expected-error@+1 {{'arithmeticops.power' op expected 'exponent' shape 2 to match output shape 4}}
   %0 = "arithmeticops.power"(%self, %exp) : (tensor<4xf32>, tensor<2xf32>) -> tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
+
+// -----
+
+// Invalid negative scalar integer exponent with integer output -> rejected by verifier
+func.func @test_power_invalid_neg_scalar_exp(%self: tensor<4xi32>) -> tensor<4xi32> {
+  %exp = arith.constant -2 : i32
+  // expected-error@+1 {{'arithmeticops.power' op integers to negative integer powers are not allowed}}
+  %0 = "arithmeticops.power"(%self, %exp) : (tensor<4xi32>, i32) -> tensor<4xi32>
+  return %0 : tensor<4xi32>
+}
+
+// -----
+
+// Invalid both scalar operands -> rejected by verifier (matches torch.pow R1/R2)
+func.func @test_power_invalid_both_scalars(%self: i32, %exp: i32) -> tensor<4xi32> {
+  // expected-error@+1 {{'arithmeticops.power' op at least one of 'self' or 'exponent' must be a ranked tensor}}
+  %0 = "arithmeticops.power"(%self, %exp) : (i32, i32) -> tensor<4xi32>
+  return %0 : tensor<4xi32>
+}
+
+// -----
+
+// Invalid shape mismatch on 'self' -> rejected by verifier (matches torch.pow R3)
+func.func @test_power_invalid_self_shape_mismatch(%self: tensor<2xf32>, %exp: tensor<4xf32>) -> tensor<4xf32> {
+  // expected-error@+1 {{'arithmeticops.power' op expected 'self' shape 2 to match output shape 4}}
+  %0 = "arithmeticops.power"(%self, %exp) : (tensor<2xf32>, tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>
 }

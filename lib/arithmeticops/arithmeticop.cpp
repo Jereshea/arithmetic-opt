@@ -5,6 +5,7 @@
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/IR/Matchers.h"
 #include "mlir/IR/TypeUtilities.h"
 using namespace mlir;
 #define GET_OP_CLASSES
@@ -19,10 +20,12 @@ LogicalResult arithmetic::powerop::verify() {
   RankedTensorType expTensorType =
       dyn_cast<RankedTensorType>(getExponent().getType());
 
+  // 1. At least one operand must be a ranked tensor (matches torch.pow signatures)
   if (!selfTensorType && !expTensorType)
     return emitOpError(
         "at least one of 'self' or 'exponent' must be a ranked tensor");
 
+  // 2. Any tensor operand must match the output tensor's exact shape
   if (selfTensorType && selfTensorType.getShape() != outType.getShape())
     return emitOpError("expected 'self' shape ")
            << selfTensorType.getShape() << " to match output shape "
@@ -33,7 +36,9 @@ LogicalResult arithmetic::powerop::verify() {
            << expTensorType.getShape() << " to match output shape "
            << outType.getShape();
 
-  // Integer output cannot have float inputs
+  // 3. When output is an integer tensor:
+  //    - Neither input can be a float (float inputs promote output to float in torch.pow)
+  //    - Compile-time negative scalar integer exponents are disallowed
   if (isa<IntegerType>(outElemType)) {
     Type selfElemType = getElementTypeOrSelf(getSelf().getType());
     Type expElemType = getElementTypeOrSelf(getExponent().getType());
@@ -47,6 +52,15 @@ LogicalResult arithmetic::powerop::verify() {
       return emitOpError("cannot produce integer output when 'exponent' has "
                          "float type (")
              << expElemType << ")";
+
+    // Reject compile-time negative scalar integer exponents for integer outputs (matches R11)
+    APInt expConstVal;
+    if (!isa<RankedTensorType>(getExponent().getType()) &&
+        matchPattern(getExponent(), m_ConstantInt(&expConstVal)) &&
+        expConstVal.isNegative()) {
+      return emitOpError(
+          "integers to negative integer powers are not allowed");
+    }
   }
 
   return success();

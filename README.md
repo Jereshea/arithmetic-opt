@@ -47,6 +47,8 @@ arithmetic-opt/
 ├── plugin/
 │   ├── ArithmeticOpsPlugin.cpp          # Out-of-tree DialectPlugin & PassPlugin entry points (ArithmeticOpsPlugin.so)
 │   └── CMakeLists.txt                   # Shared plugin library target
+├── scripts/
+│   └── check_torch_pow_all_combos.py    # Standalone PyTorch reference script validating accepted vs. rejected torch.pow(out=...) combos
 ├── lit_tests/
 │   ├── CMakeLists.txt                   # Configures lit.site.cfg.py and check-arithmetic target
 │   ├── lit.cfg.py                       # llvm-lit suite configuration (.mlir & .py tests, PYTHONPATH, tool substitutions)
@@ -90,7 +92,7 @@ Canonicalization uses a **hybrid `fold()` + `OpRewritePattern` architecture**:
 | **`mulop`** | `arithmeticops.mul` | `[Pure, SameOperandsAndResultType]`<br>`I32, F32, I32Tensor, F32Tensor` | • **Fold:** `x * 1 -> x`, `1 * x -> x`, `x * 0 -> 0`, `0 * x -> 0`<br>• **Fuse (`--fuse-arithmetic-ops`):** Fused into `fusedaddmul` when feeding `add` | *(Handled via `fold()`)* | Lowered to `arith.muli` (integers) or `arith.mulf` (floats) |
 | **`fusedaddmulop`** | `arithmeticops.fusedaddmul`<br>`(a * b) + c` | `[Pure, SameOperandsAndResultType]`<br>`a, b, c`: `I32, F32, I32Tensor, F32Tensor` | • Produced by `--fuse-arithmetic-ops` from `mul` + `add` chains (when `mul` has a single `add` user) | *(Fused target op)* | Lowered to `arith.muli`/`mulf` + `arith.addi`/`addf` |
 | **`addcmulop`** | `arithmeticops.addcmul`<br>`input + value * (tensor1 * tensor2)` | `[Pure, AllShapesMatch, AllElementTypesMatch]`<br>`input, tensor1, tensor2`: `I32Tensor, F32Tensor`<br>`value`: `I32, F32` | • **Fold:** `input + 0 * (t1 * t2) -> input`<br>• **Fold:** `input + val * (dense<0> * t2) -> input`<br>• **Fold:** `input + val * (t1 * dense<0>) -> input` | • **`Input_Zero`:** `dense<0> + val * (t1 * t2) -> splat(val) * (t1 * t2)`<br>• **`Value_One`:** `input + 1 * (t1 * t2) -> input + (t1 * t2)`<br>• **`Tensor1_One`:** `input + val * (dense<1> * t2) -> input + (splat(val) * t2)`<br>• **`Tensor2_One`:** `input + val * (t1 * dense<1>) -> input + (splat(val) * t1)` | Lowered to `tensor.splat` + `arith.muli`/`mulf` + `arith.addi`/`addf` |
-| **`powerop`** | `arithmeticops.power`<br>`self ^ exponent` | `[Pure]`<br>`self, exponent`: `ScalarOrTensor` (`AnySignlessInteger`, `AnyFloat`, `RankedTensorOf<...>`)<br>`out`: `RankedTensorOf<[AnySignlessInteger, AnyFloat]>` | • **Fold:** `dense<1> ^ exponent -> dense<1>` (with type promotion)<br>• **Fold:** `self ^ 0` or `self ^ dense<0> -> dense<1>` | • **Custom `verify()`:** Requires at least one tensor operand, matching tensor shapes with `out`, and rejects float inputs when `out` is integer | • Casts operands (`sitofp`, `extf`, `truncf`, `bf16<->f16` via `f32`, `extsi`, `trunci`) & splats scalar operands via `tensor.splat`<br>• Lowers to `math.powf` (float output) or `math.ipowi` (integer output) |
+| **`powerop`** | `arithmeticops.power`<br>`self ^ exponent` | `[Pure]`<br>`self, exponent`: `ScalarOrTensor` (`AnySignlessInteger`, `AnyFloat`, `RankedTensorOf<...>`)<br>`out`: `RankedTensorOf<[AnySignlessInteger, AnyFloat]>` | • **Fold:** `dense<1> ^ exponent -> dense<1>` (with type promotion)<br>• **Fold:** `self ^ 0` or `self ^ dense<0> -> dense<1>` | • **Custom `verify()`:** Requires at least one tensor operand, matching tensor shapes with `out`, rejects float inputs when `out` is integer, and rejects compile-time negative integer exponents when `out` is integer | • Casts operands (`sitofp`, `extf`, `truncf`, `bf16<->f16` via `f32`, `extsi`, `trunci`) & splats scalar operands via `tensor.splat`<br>• Lowers to `math.powf` (float output) or `math.ipowi` (integer output) |
 
 > **Archived Prototypes (`archive/`):** Earlier experimental ODS operations (`add_broadcasting_op`, `mul_broadcasting_op`, and `WeightedAddOp`) and their parse-only `.mlir` files are preserved in `archive/` outside the active CMake build tree.
 
@@ -231,4 +233,7 @@ PYTHONPATH=$HOME/mlir/llvm-project/build/tools/mlir/python_packages/mlir_core \
 PYTHONPATH=$HOME/mlir/llvm-project/build/tools/mlir/python_packages/mlir_core \
   python lit_tests/python/power.py | \
   $HOME/mlir/llvm-project/build/bin/FileCheck lit_tests/python/power.py
+
+# Run standalone PyTorch out= parity reference check for all accepted/rejected powerop combos
+python scripts/check_torch_pow_all_combos.py
 ```
