@@ -1,4 +1,4 @@
-// RUN: arithmetic-opt %s --convert-arithmeticops-to-arith | FileCheck %s
+// RUN: arithmetic-opt %s --convert-arithmeticops-to-standard | FileCheck %s
 
 // CHECK-LABEL: func.func @test_add_scalar_int
 // CHECK: arith.addi %arg0, %arg1 : i32

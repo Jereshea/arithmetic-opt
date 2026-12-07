@@ -10,9 +10,10 @@
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Transforms/DialectConversion.h"
+#include "mlir/Dialect/Math/IR/Math.h"
 
 namespace arithmetic {
-#define GEN_PASS_DEF_CONVERTARITHMETICOPSTOARITH
+#define GEN_PASS_DEF_CONVERTARITHMETICOPSTOSTANDARD
 #define GEN_PASS_DEF_FUSEARITHMETICOPS
 #include "arithmeticops/Passes.h.inc"
 } // namespace arithmetic
@@ -21,21 +22,22 @@ using namespace mlir;
 
 namespace {
 
-struct ConvertArithmeticOpsToArithPass
-    : public arithmetic::impl::ConvertArithmeticOpsToArithBase<
-          ConvertArithmeticOpsToArithPass> {
+struct ConvertArithmeticOpsToStandardPass
+    : public arithmetic::impl::ConvertArithmeticOpsToStandardBase<
+          ConvertArithmeticOpsToStandardPass> {
   void runOnOperation() override {
     MLIRContext *context = &getContext();
     ModuleOp module = getOperation();
 
     ConversionTarget target(*context);
-    target.addLegalDialect<arith::ArithDialect, tensor::TensorDialect>();
+    target.addLegalDialect<arith::ArithDialect, tensor::TensorDialect, math::MathDialect>();
     target.addIllegalOp<arithmetic::addop, arithmetic::mulop,
                         arithmetic::addcmulop,
-                        arithmetic::fusedAddMulop>();
+                        arithmetic::fusedAddMulop,
+                        arithmetic::powerop>();
 
     RewritePatternSet patterns(context);
-    arithmetic::populateArithmeticOpsToArithConversionPatterns(patterns);
+    arithmetic::populateArithmeticOpsToStandardConversionPatterns(patterns);
 
     if (failed(applyPartialConversion(module, target, std::move(patterns))))
       signalPassFailure();

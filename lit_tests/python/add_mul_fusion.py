@@ -80,7 +80,7 @@ def lowerToLLVM(module: Module, is_tensor: bool):
     if not is_tensor:
         pipeline = (
             "builtin.module("
-            "convert-arithmeticops-to-arith,"
+            "convert-arithmeticops-to-standard,"
             "convert-arith-to-llvm,"
             "convert-func-to-llvm,"
             "reconcile-unrealized-casts"
@@ -89,7 +89,7 @@ def lowerToLLVM(module: Module, is_tensor: bool):
     else:
         pipeline = (
             "builtin.module("
-            "convert-arithmeticops-to-arith,"
+            "convert-arithmeticops-to-standard,"
             "convert-elementwise-to-linalg,"
             "one-shot-bufferize{bufferize-function-boundaries},"
             "convert-linalg-to-loops,"

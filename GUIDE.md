@@ -188,7 +188,7 @@ Create `include/arithmeticops/Passes.td` inheriting from `mlir/Pass/PassBase.td`
 
 include "mlir/Pass/PassBase.td"
 
-def ConvertArithmeticOpsToArith : Pass<"convert-arithmeticops-to-arith", "mlir::ModuleOp"> {
+def ConvertArithmeticOpsToStandard : Pass<"convert-arithmeticops-to-standard", "mlir::ModuleOp"> {
   let summary = "Lower arithmeticops dialect operations to standard Arith dialect";
   let description = [{
     Converts custom operations in the `arithmeticops` dialect (such as `add` and `mul`)
@@ -201,8 +201,8 @@ def ConvertArithmeticOpsToArith : Pass<"convert-arithmeticops-to-arith", "mlir::
 ```
 
 ### Key Fields Explained
-* **`def ConvertArithmeticOpsToArith`:** Generates the CRTP base class `impl::ConvertArithmeticOpsToArithBase<Derived>` and the `GEN_PASS_DEF_CONVERTARITHMETICOPSTOARITH` macro.
-* **`"convert-arithmeticops-to-arith"`:** The CLI flag registered in `arithmetic-opt`.
+* **`def ConvertArithmeticOpsToStandard`:** Generates the CRTP base class `impl::ConvertArithmeticOpsToStandardBase<Derived>` and the `GEN_PASS_DEF_ConvertArithmeticOpsToStandard` macro.
+* **`"convert-arithmeticops-to-standard"`:** The CLI flag registered in `arithmetic-opt`.
 * **`"mlir::ModuleOp"`:** The root operation the pass runs on (`getOperation()` returns a `ModuleOp`).
 * **`dependentDialects`:** Tells MLIR to load `mlir::arith::ArithDialect` automatically before creating `arith.addi` / `arith.muli`, even if the input `.mlir` file contained no `arith` operations initially.
 
@@ -236,7 +236,7 @@ namespace arithmetic {
 #define GEN_PASS_DECL
 #include "arithmeticops/Passes.h.inc"
 
-void populateArithmeticOpsToArithConversionPatterns(
+void populateArithmeticOpsToStandardConversionPatterns(
     mlir::RewritePatternSet &patterns);
 
 #define GEN_PASS_REGISTRATION
@@ -290,7 +290,7 @@ struct MulOpConverter : public OpConversionPattern<arithmetic::mulop> {
 
 } // namespace
 
-void arithmetic::populateArithmeticOpsToArithConversionPatterns(
+void arithmetic::populateArithmeticOpsToStandardConversionPatterns(
     RewritePatternSet &patterns) {
   patterns.add<AddOpConverter, MulOpConverter>(patterns.getContext());
 }
@@ -317,7 +317,7 @@ Implement `runOnOperation()` by configuring `ConversionTarget`, populating `Rewr
 #include "mlir/Transforms/DialectConversion.h"
 
 namespace arithmetic {
-#define GEN_PASS_DEF_CONVERTARITHMETICOPSTOARITH
+#define GEN_PASS_DEF_ConvertArithmeticOpsToStandard
 #include "arithmeticops/Passes.h.inc"
 } // namespace arithmetic
 
@@ -325,9 +325,9 @@ using namespace mlir;
 
 namespace {
 
-struct ConvertArithmeticOpsToArithPass
-    : public arithmetic::impl::ConvertArithmeticOpsToArithBase<
-          ConvertArithmeticOpsToArithPass> {
+struct ConvertArithmeticOpsToStandardPass
+    : public arithmetic::impl::ConvertArithmeticOpsToStandardBase<
+          ConvertArithmeticOpsToStandardPass> {
   void runOnOperation() override {
     MLIRContext *context = &getContext();
     ModuleOp module = getOperation();
@@ -337,7 +337,7 @@ struct ConvertArithmeticOpsToArithPass
     target.addIllegalDialect<arithmetic::arithmeticops>();
 
     RewritePatternSet patterns(context);
-    arithmetic::populateArithmeticOpsToArithConversionPatterns(patterns);
+    arithmetic::populateArithmeticOpsToStandardConversionPatterns(patterns);
 
     if (failed(applyPartialConversion(module, target, std::move(patterns))))
       signalPassFailure();
@@ -391,7 +391,7 @@ int main(int argc, char **argv) {
       "arithmetic-to-llvm",
       "Lower arithmeticops dialect all the way to the LLVM dialect",
       [](mlir::OpPassManager &pm) {
-        pm.addPass(arithmetic::createConvertArithmeticOpsToArithPass());
+        pm.addPass(arithmetic::createConvertArithmeticOpsToStandardPass());
         pm.addPass(mlir::createArithToLLVMConversionPass());
         pm.addPass(mlir::createConvertFuncToLLVMPass());
         pm.addPass(mlir::createReconcileUnrealizedCastsPass());
@@ -453,7 +453,7 @@ ninja arithmetic-opt
 
 2. **Lower `arithmeticops` $\rightarrow$ `arith`:**
    ```bash
-   ./bin/arithmetic-opt ../test/add.mlir --convert-arithmeticops-to-arith
+   ./bin/arithmetic-opt ../test/add.mlir --convert-arithmeticops-to-standard
    ```
 
 3. **Lower end-to-end `arithmeticops` $\rightarrow$ `arith` $\rightarrow$ `llvm` dialect:**

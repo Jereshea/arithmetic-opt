@@ -4,10 +4,10 @@
 
 include "mlir/Pass/PassBase.td"
 
-def ConvertArithmeticOpsToArith : Pass<"convert-arithmeticops-to-arith", "mlir::ModuleOp"> {
-  let summary = "Lower arithmeticops dialect operations to standard Arith dialect";
-  let description = [{Converts custom operations in the `arithmeticops` dialect (such as `add` and `mul`) into standard `arith` dialect operations.}];
-  let dependentDialects = ["mlir::arith::ArithDialect", "mlir::tensor::TensorDialect"];
+def ConvertArithmeticOpsToStandard : Pass<"convert-arithmeticops-to-standard", "mlir::ModuleOp"> {
+  let summary = "Lower arithmeticops dialect operations to standard MLIR dialects";
+  let description = [{Converts custom operations in the `arithmeticops` dialect (`add`, `mul`, `addcmul`, `fusedaddmul`, `power`) into standard `arith`, `math`, and `tensor` dialect operations.}];
+  let dependentDialects = ["mlir::arith::ArithDialect", "mlir::math::MathDialect", "mlir::tensor::TensorDialect"];
 }
 
 def FuseArithmeticOps : Pass<"fuse-arithmetic-ops", "mlir::ModuleOp"> {

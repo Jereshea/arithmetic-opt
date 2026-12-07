@@ -1,4 +1,4 @@
-// RUN: arithmetic-opt %s --convert-arithmeticops-to-arith | FileCheck %s
+// RUN: arithmetic-opt %s --convert-arithmeticops-to-standard | FileCheck %s
 
 // CHECK-LABEL: func.func @test_addcmul_int(
 // CHECK-SAME:    %[[IN:.*]]: tensor<4xi32>, %[[VAL:.*]]: i32,

@@ -5,6 +5,7 @@
 #include "arithmeticops/arithmeticop.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "mlir/IR/TypeUtilities.h"
 #include "mlir/Transforms/DialectConversion.h"
@@ -135,12 +136,161 @@ struct FusedAddMulOpConverter
   }
 };
 
+// powerop lowers to math.powf (float outputs) or math.ipowi (integer outputs).
+// Both math.powf and math.ipowi enforce SameOperandsAndResultType, so we cast
+// element types to `outElemType` and splat any scalar operand to `outType`.
+//
+// Supported torch.pow overloads:
+//   1. (tensor, tensor) -> e.g. (tensor<4xi32>, tensor<4xf32>) -> tensor<4xf32>
+//   2. (tensor, scalar) -> e.g. (tensor<4xf32>, i32)         -> tensor<4xf32>
+//   3. (scalar, tensor) -> e.g. (i32, tensor<4xf32>)         -> tensor<4xf32>
+//
+// References:
+// https://github.com/llvm/llvm-project/blob/c1568852c9bb4fb6744014b44573f4f30892bf0a/mlir/include/mlir/Dialect/Math/IR/MathOps.td#L1008
+// https://github.com/llvm/llvm-project/blob/c1568852c9bb4fb6744014b44573f4f30892bf0a/mlir/include/mlir/Dialect/Math/IR/MathOps.td#L87
+struct PowerOpConverter : public OpConversionPattern<arithmetic::powerop> {
+  using OpConversionPattern<arithmetic::powerop>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arithmetic::powerop op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Location loc = op.getLoc();
+    RankedTensorType outType = cast<RankedTensorType>(op.getType());
+    Type outElemType = outType.getElementType();
+
+    Value selfVal = adaptor.getSelf();    // Scalar OR RankedTensorType
+    Value expVal = adaptor.getExponent(); // Scalar OR RankedTensorType
+
+    // Normalizes either operand (`self` or `exponent`) to match `outType`:
+    //   - If operand is a tensor: casts element type to `outElemType` (returning `outType`).
+    //   - If operand is a scalar: casts scalar to `outElemType`, then emits `tensor.splat` to `outType`.
+    auto normalizeOperandToOutTensor = [&](Value val) -> FailureOr<Value> {
+      Type elemType = getElementTypeOrSelf(val.getType());
+      bool isTensor = isa<RankedTensorType>(val.getType());
+      Type targetType = isTensor ? Type(outType) : outElemType;
+
+      // Case A: 'out' is Float (f16, bf16, f32, f64) -> prepares operands for math.powf
+      if (isa<FloatType>(outElemType)) {
+        if (isa<IntegerType>(elemType)) {
+          // Example (tensor int -> float):
+          //   "arithmeticops.power"(%self: tensor<4xi32>, %exp: tensor<4xf32>) -> tensor<4xf32>
+          //   => %0 = arith.sitofp %self : tensor<4xi32> to tensor<4xf32>
+          // Example (scalar int -> float + splat):
+          //   "arithmeticops.power"(%self: i32, %exp: tensor<4xf32>) -> tensor<4xf32>
+          //   => %0 = arith.sitofp %self : i32 to f32
+          //   => %1 = tensor.splat %0 : tensor<4xf32>
+          val = arith::SIToFPOp::create(rewriter, loc, targetType, val);
+        } else if (isa<FloatType>(elemType) && elemType != outElemType) {
+          unsigned srcWidth = elemType.getIntOrFloatBitWidth();
+          unsigned dstWidth = outElemType.getIntOrFloatBitWidth();
+          if (srcWidth < dstWidth) {
+            // Example (narrower float f16 -> f32):
+            //   "arithmeticops.power"(%self: tensor<4xf16>, %exp: f16) -> tensor<4xf32>
+            //   => %0 = arith.extf %self : tensor<4xf16> to tensor<4xf32>
+            //   => %1 = arith.extf %exp : f16 to f32; %2 = tensor.splat %1 : tensor<4xf32>
+            val = arith::ExtFOp::create(rewriter, loc, targetType, val);
+          } else if (srcWidth > dstWidth) {
+            // Example (wider float f64 -> f32):
+            //   "arithmeticops.power"(%self: tensor<4xf64>, %exp: f64) -> tensor<4xf32>
+            //   => %0 = arith.truncf %self : tensor<4xf64> to tensor<4xf32>
+            //   => %1 = arith.truncf %exp : f64 to f32; %2 = tensor.splat %1 : tensor<4xf32>
+            val = arith::TruncFOp::create(rewriter, loc, targetType, val);
+          } else {
+            // Example (same bit-width, different float format bf16 -> f16 via f32):
+            //   "arithmeticops.power"(%self: tensor<4xbf16>, %exp: bf16) -> tensor<4xf16>
+            //   => %0 = arith.extf %self : tensor<4xbf16> to tensor<4xf32>
+            //   => %1 = arith.truncf %0 : tensor<4xf32> to tensor<4xf16>
+            Type f32Target =
+                isTensor ? Type(RankedTensorType::get(outType.getShape(),
+                                                      rewriter.getF32Type()))
+                         : Type(rewriter.getF32Type());
+            Value tmp = arith::ExtFOp::create(rewriter, loc, f32Target, val);
+            val = arith::TruncFOp::create(rewriter, loc, targetType, tmp);
+          }
+        }
+
+        if (!isTensor) {
+          // Example (scalar float -> tensor splat):
+          //   "arithmeticops.power"(%self: f32, %exp: tensor<4xf32>) -> tensor<4xf32>
+          //   => %0 = tensor.splat %self : tensor<4xf32>
+          val = tensor::SplatOp::create(rewriter, loc, outType, val);
+        }
+        return val;
+      }
+
+      // Case B: 'out' is Integer (i16, i32, i64) -> prepares operands for math.ipowi
+      if (isa<IntegerType>(outElemType)) {
+        if (isa<FloatType>(elemType)) {
+          // Example (rejected):
+          //   "arithmeticops.power"(%self: tensor<4xf32>, %exp: i32) -> tensor<4xi32>
+          return rewriter.notifyMatchFailure(
+              op, "float operand cannot produce integer output");
+        }
+
+        if (isa<IntegerType>(elemType) && elemType != outElemType) {
+          unsigned srcWidth = elemType.getIntOrFloatBitWidth();
+          unsigned dstWidth = outElemType.getIntOrFloatBitWidth();
+          if (srcWidth < dstWidth) {
+            // Example (narrower int i16 -> i32):
+            //   "arithmeticops.power"(%self: tensor<4xi16>, %exp: i16) -> tensor<4xi32>
+            //   => %0 = arith.extsi %self : tensor<4xi16> to tensor<4xi32>
+            //   => %1 = arith.extsi %exp : i16 to i32; %2 = tensor.splat %1 : tensor<4xi32>
+            val = arith::ExtSIOp::create(rewriter, loc, targetType, val);
+          } else {
+            // Example (wider int i64 -> i32):
+            //   "arithmeticops.power"(%self: tensor<4xi64>, %exp: i64) -> tensor<4xi32>
+            //   => %0 = arith.trunci %self : tensor<4xi64> to tensor<4xi32>
+            //   => %1 = arith.trunci %exp : i64 to i32; %2 = tensor.splat %1 : tensor<4xi32>
+            val = arith::TruncIOp::create(rewriter, loc, targetType, val);
+          }
+        }
+
+        if (!isTensor) {
+          // Example (scalar int -> tensor splat):
+          //   "arithmeticops.power"(%self: i32, %exp: tensor<4xi32>) -> tensor<4xi32>
+          //   => %0 = tensor.splat %self : tensor<4xi32>
+          val = tensor::SplatOp::create(rewriter, loc, outType, val);
+        }
+        return val;
+      }
+
+      return rewriter.notifyMatchFailure(op, "unsupported element type");
+    };
+
+    FailureOr<Value> normSelf = normalizeOperandToOutTensor(selfVal);
+    if (failed(normSelf))
+      return failure();
+
+    FailureOr<Value> normExp = normalizeOperandToOutTensor(expVal);
+    if (failed(normExp))
+      return failure();
+
+    if (isa<FloatType>(outElemType)) {
+      // Final lowering for float output:
+      //   %res = math.powf %normSelf, %normExp : tensor<4xf32>
+      rewriter.replaceOpWithNewOp<math::PowFOp>(op, *normSelf, *normExp);
+      return success();
+    }
+
+    if (isa<IntegerType>(outElemType)) {
+      // Final lowering for integer output:
+      //   %res = math.ipowi %normSelf, %normExp : tensor<4xi32>
+      rewriter.replaceOpWithNewOp<math::IPowIOp>(op, *normSelf, *normExp);
+      return success();
+    }
+
+    return rewriter.notifyMatchFailure(op, "unsupported output element type");
+  }
+};
+
 } // namespace
 
-void arithmetic::populateArithmeticOpsToArithConversionPatterns(
+void arithmetic::populateArithmeticOpsToStandardConversionPatterns(
     RewritePatternSet &patterns) {
   patterns.add<AddOpConverter>(patterns.getContext());
   patterns.add<MulOpConverter>(patterns.getContext());
   patterns.add<AddcMulOpConverter>(patterns.getContext());
   patterns.add<FusedAddMulOpConverter>(patterns.getContext());
+  patterns.add<PowerOpConverter>(patterns.getContext());
+
 }

@@ -9,8 +9,10 @@ def arithmeticops: Dialect{
     let cppNamespace = "::arithmetic";
     let dependentDialects = [
       "mlir::arith::ArithDialect",
-      "mlir::tensor::TensorDialect"
+      "mlir::tensor::TensorDialect",
+      "mlir::math::MathDialect"
     ];
+    let hasConstantMaterializer = 1;
 
 }
 
@@ -53,4 +55,35 @@ def fusedAddMulop : Op<arithmeticops,"fusedaddmul",[Pure, SameOperandsAndResultT
                        AnyTypeOf<[I32, F32, I32Tensor, F32Tensor]>:$input_2,
                        AnyTypeOf<[I32, F32, I32Tensor, F32Tensor]>:$input_3);
   let results = (outs AnyTypeOf<[I32, F32, I32Tensor, F32Tensor]>:$output);
+}
+
+def ScalarOrTensor : AnyTypeOf<[
+  AnySignlessInteger,
+  AnyFloat,
+  RankedTensorOf<[AnySignlessInteger, AnyFloat]>
+]>;
+
+def powerop : Op<arithmeticops, "power", [Pure]> {
+  let summary = "Replicates the functionality of torch.pow";
+  let description = [{
+    Parameters:
+    input (Tensor) – the input tensor.
+    exponent (float or tensor) – the exponent value
+    Keyword Arguments:
+    out (Tensor, optional) – the output tensor.
+
+    OR
+
+    Parameters:
+    self (float) – the scalar base value for the power operation
+    exponent (Tensor) – the exponent tensor
+    Keyword Arguments:
+    out (Tensor, optional) – the output tensor.
+    Output: torch.pow(self, exp)
+  }];
+
+  let arguments = (ins ScalarOrTensor:$self, ScalarOrTensor:$exponent);
+  let results = (outs RankedTensorOf<[AnySignlessInteger, AnyFloat]>:$out);
+  let hasVerifier = 1;
+  let hasFolder = 1;
 }

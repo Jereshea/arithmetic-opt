@@ -80,7 +80,7 @@ def lowerToLLVM(module: Module, is_tensor: bool):
         pipeline = (
             "builtin.module("
             "canonicalize,"
-            "convert-arithmeticops-to-arith,"
+            "convert-arithmeticops-to-standard,"
             "convert-arith-to-llvm,"
             "convert-func-to-llvm,"
             "reconcile-unrealized-casts"
@@ -90,7 +90,7 @@ def lowerToLLVM(module: Module, is_tensor: bool):
         pipeline = (
             "builtin.module("
             "canonicalize,"
-            "convert-arithmeticops-to-arith,"
+            "convert-arithmeticops-to-standard,"
             "convert-elementwise-to-linalg,"
             "one-shot-bufferize{bufferize-function-boundaries},"
             "convert-linalg-to-loops,"
@@ -137,7 +137,7 @@ def _execute_scalar(dtype_name: str):
         arg0 = ctype(a_torch.item())
         arg1 = ctype(b_torch.item())
         res = ctype(0)
-
+# i-> oy- #**
         engine.invoke(
             "add_fn",
             ctypes.pointer(arg0),

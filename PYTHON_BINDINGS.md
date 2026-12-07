@@ -89,7 +89,7 @@ Instead of building a separate custom `nanobind` extension and cloning MLIR's Py
 
 MLIR defines two standard C-ABI plugin interfaces in `mlir/Tools/Plugins/`:
 * **`DialectPlugin`** (`mlirGetDialectPluginInfo`): Registers `ArithmeticOpsDialect` into a `mlir::DialectRegistry`.
-* **`PassPlugin`** (`mlirGetPassPluginInfo`): Registers `--fuse-arithmetic-ops` and `--convert-arithmeticops-to-arith` into MLIR's global pass registry.
+* **`PassPlugin`** (`mlirGetPassPluginInfo`): Registers `--fuse-arithmetic-ops` and `--convert-arithmeticops-to-standard` into MLIR's global pass registry.
 
 ```cpp
 #include "arithmeticops/Passes.h"
@@ -183,7 +183,7 @@ def _load_plugin() -> DialectRegistry:
     ctypes.CDLL(mlir._mlir_libs._mlir.__file__, mode=ctypes.RTLD_GLOBAL)
     lib = ctypes.CDLL(plugin_path, mode=ctypes.RTLD_GLOBAL)
 
-    # Register custom passes (--fuse-arithmetic-ops, --convert-arithmeticops-to-arith)
+    # Register custom passes (--fuse-arithmetic-ops, --convert-arithmeticops-to-standard)
     lib.mlirGetPassPluginInfo.restype = _PassPluginLibraryInfo
     lib.mlirGetPassPluginInfo().registerPassRegistryCallbacks()
 
@@ -245,7 +245,7 @@ with Context() as ctx, Location.unknown():
         "builtin.module("
         "canonicalize,"
         "fuse-arithmetic-ops,"
-        "convert-arithmeticops-to-arith,"
+        "convert-arithmeticops-to-standard,"
         "convert-elementwise-to-linalg,"
         "one-shot-bufferize{bufferize-function-boundaries},"
         "convert-linalg-to-loops,"

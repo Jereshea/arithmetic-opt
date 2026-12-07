@@ -79,7 +79,7 @@ def lowerToLLVM(module: Module):
     pipeline = (
         "builtin.module("
         "canonicalize,"
-        "convert-arithmeticops-to-arith,"
+        "convert-arithmeticops-to-standard,"
         "convert-elementwise-to-linalg,"
         "convert-tensor-to-linalg,"
         "one-shot-bufferize{bufferize-function-boundaries},"

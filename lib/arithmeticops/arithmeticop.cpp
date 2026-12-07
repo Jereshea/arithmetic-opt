@@ -10,6 +10,48 @@ using namespace mlir;
 #define GET_OP_CLASSES
 #include "arithmeticops/arithmeticops.cpp.inc"
 
+LogicalResult arithmetic::powerop::verify() {
+  RankedTensorType outType = cast<RankedTensorType>(getOut().getType());
+  Type outElemType = outType.getElementType();
+
+  RankedTensorType selfTensorType =
+      dyn_cast<RankedTensorType>(getSelf().getType());
+  RankedTensorType expTensorType =
+      dyn_cast<RankedTensorType>(getExponent().getType());
+
+  if (!selfTensorType && !expTensorType)
+    return emitOpError(
+        "at least one of 'self' or 'exponent' must be a ranked tensor");
+
+  if (selfTensorType && selfTensorType.getShape() != outType.getShape())
+    return emitOpError("expected 'self' shape ")
+           << selfTensorType.getShape() << " to match output shape "
+           << outType.getShape();
+
+  if (expTensorType && expTensorType.getShape() != outType.getShape())
+    return emitOpError("expected 'exponent' shape ")
+           << expTensorType.getShape() << " to match output shape "
+           << outType.getShape();
+
+  // Integer output cannot have float inputs
+  if (isa<IntegerType>(outElemType)) {
+    Type selfElemType = getElementTypeOrSelf(getSelf().getType());
+    Type expElemType = getElementTypeOrSelf(getExponent().getType());
+
+    if (isa<FloatType>(selfElemType))
+      return emitOpError(
+                 "cannot produce integer output when 'self' has float type (")
+             << selfElemType << ")";
+
+    if (isa<FloatType>(expElemType))
+      return emitOpError("cannot produce integer output when 'exponent' has "
+                         "float type (")
+             << expElemType << ")";
+  }
+
+  return success();
+}
+
 /*Canonilcazaion using ReWrite Pattern
 namespace{
 
@@ -377,6 +419,32 @@ OpFoldResult arithmetic::addcmulop::fold(FoldAdaptor adaptor) {
   return {};
 }
 
+OpFoldResult arithmetic::powerop::fold(FoldAdaptor adaptor) {
+  // Canonicalize dense<1> ^ exponent -> dense<1>
+  // Canonicalize self ^ 0 / self ^ dense<0> -> dense<1>
+  RankedTensorType outType = dyn_cast<RankedTensorType>(getOut().getType());
+  if (!outType)
+    return {};
+
+  bool isOneBase = matchPattern(adaptor.getSelf(), m_One()) ||
+                   matchPattern(adaptor.getSelf(), m_OneFloat());
+  bool isZeroExp = matchPattern(adaptor.getExponent(), m_Zero()) ||
+                   matchPattern(adaptor.getExponent(), m_AnyZeroFloat());
+
+  if (isOneBase || isZeroExp) {
+    Type outElemType = outType.getElementType();
+    if (IntegerType intType = dyn_cast<IntegerType>(outElemType)) {
+      IntegerAttr oneAttr = IntegerAttr::get(intType, 1);
+      return DenseElementsAttr::get(outType, oneAttr);
+    }
+    if (FloatType floatType = dyn_cast<FloatType>(outElemType)) {
+      FloatAttr oneAttr = FloatAttr::get(floatType, 1.0);
+      return DenseElementsAttr::get(outType, oneAttr);
+    }
+  }
+
+  return {};
+}
 void arithmetic::addop::getCanonicalizationPatterns(RewritePatternSet &patterns,
                                                     MLIRContext *context) {
   patterns.add<AddSelf>(context);

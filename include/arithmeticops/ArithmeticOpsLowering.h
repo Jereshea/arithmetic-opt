@@ -5,9 +5,8 @@
 
 namespace arithmetic {
 
-/// Populates patterns to lower `arithmeticops` operations to the `arith`
-/// dialect.
-void populateArithmeticOpsToArithConversionPatterns(
+/// Populates patterns to lower `arithmeticops` operations to the standard dialects.
+void populateArithmeticOpsToStandardConversionPatterns(
     mlir::RewritePatternSet &patterns);
 
 } // namespace arithmetic
