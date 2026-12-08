@@ -65,8 +65,63 @@ LogicalResult arithmetic::powerop::verify() {
 
   return success();
 }
+LogicalResult arithmetic::reduceminop::verify() {
+  // Step 1: Downcasting to RankedTensorType unlocks tensor methods
+  RankedTensorType inType = cast<RankedTensorType>(getInputTensor().getType());
+  // Step 2: Get the rank from here
+  int64_t rank = inType.getRank();
 
-/*Canonilcazaion using ReWrite Pattern
+  SmallVector<bool> isReduced(rank, false);
+
+  // Check if axis != None, and see if each provided axis is valid
+  if (getAxis() != std::nullopt) {
+    // Check if the axis lies in [-rank, rank)
+    for (int64_t rawAxis : *getAxis()) {
+      // Normalize negative axis (e.g. -1 -> rank - 1) so range becomes [0, rank)
+      int64_t normAxis = rawAxis < 0 ? rawAxis + rank : rawAxis;
+
+      if (normAxis < 0 || normAxis >= rank)
+        return emitOpError("axis ")
+               << rawAxis << " is out of bounds for rank " << rank;
+
+      if (isReduced[normAxis])
+        return emitOpError("duplicate reduction axis ") << normAxis;
+
+      isReduced[normAxis] = true;
+    }
+  } else {
+    // When axis is None (std::nullopt), reduce all dimensions
+    std::fill(isReduced.begin(), isReduced.end(), true);
+  }
+
+  // Step 3: Build expected output shape and compare with getOut().getType()
+  SmallVector<int64_t> expectedShape;
+  bool keepdims = getKeepdims();
+
+  // Expected output shape logic:
+    // If isReduced[x] == true and keepdims == true: push 1 to expectedShape.
+    // If isReduced[x] == true and keepdims == false: drop the dimension (do not append).
+    // If isReduced[x] == false: keep the input dimension size (inType.getDimSize(x)).
+  for (int64_t i = 0; i < rank; ++i) {
+    if (isReduced[i]) {
+      if (keepdims)
+        expectedShape.push_back(1);
+      // Otherwise (keepdims == false), ignore/drop this dimension
+    } else {
+      expectedShape.push_back(inType.getDimSize(i));
+    }
+  }
+
+  RankedTensorType outType = cast<RankedTensorType>(getOut().getType());
+  if (outType.getShape() != ArrayRef<int64_t>(expectedShape))
+    return emitOpError("expected output shape ")
+           << RankedTensorType::get(expectedShape, outType.getElementType())
+           << ", but got " << outType;
+
+  return success();
+}
+
+/*Canonilcazation using ReWrite Pattern
 namespace{
 
 // Canonicalize for arithmetic::addop

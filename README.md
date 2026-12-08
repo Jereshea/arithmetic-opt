@@ -3,10 +3,10 @@
 
 An end-to-end **MLIR example repository** and custom out-of-tree **MLIR sample dialect** (`arithmeticops`) with a standalone optimizer driver (`arithmetic-opt`). Built from scratch to explore modern MLIR compiler development, it demonstrates:
 
-- **MLIR Operation Definition Specification (ODS) & Custom Verifiers:** Custom TableGen dialect (`hasConstantMaterializer = 1`) and operation definitions (`add`, `mul`, `addcmul`, `fusedaddmul`, and polymorphic `power` supporting `ScalarOrTensor` operands and custom C++ `verify()` diagnostics).
+- **MLIR Operation Definition Specification (ODS) & Custom Verifiers:** Custom TableGen dialect (`hasConstantMaterializer = 1`) and operation definitions (`add`, `mul`, `addcmul`, `fusedaddmul`, polymorphic `power`, and axis-based `reduce_min` supporting `keepdims` and custom C++ `verify()` diagnostics).
 - **Operator Fusion Pass (`--fuse-arithmetic-ops`):** Pattern-based graph fusion combining `arithmeticops.mul` + `arithmeticops.add` into a single `arithmeticops.fusedaddmul` operation.
 - **Folding & Canonicalization (`--canonicalize`):** Hybrid in-place constant/identity folding (`hasFolder = 1` + dialect `materializeConstant`) and structural `OpRewritePattern` canonicalization (`hasCanonicalizer = 1`).
-- **Progressive Dialect Lowering (`--convert-arithmeticops-to-standard`):** Dialect conversion to standard `arith`, `math`, and `tensor` dialects (including integer/float type promotion, bit-width extension/truncation, and scalar splatting), plus end-to-end lowering to LLVM IR (`mlir-runner`).
+- **Progressive Dialect Lowering (`--convert-arithmeticops-to-standard`):** Dialect conversion to standard `arith`, `math`, `tensor`, and `linalg` dialects (including integer/float type promotion, bit-width extension/truncation, scalar splatting, and `linalg.reduce` + `tensor.expand_shape` lowering), plus end-to-end lowering to LLVM IR (`mlir-runner`).
 - **Out-of-Tree Plugin & Python JIT Execution:** Shared `ArithmeticOpsPlugin.so` loaded into upstream MLIR Python bindings (`ExecutionEngine`) and numerically cross-verified against PyTorch.
 - **Regression Testing:** Unified `llvm-lit` + `FileCheck` test suite covering both `.mlir` IR transformations/diagnostics and `.py` JIT execution tests.
 
@@ -30,7 +30,7 @@ arithmetic-opt/
 │   └── arithmeticops/
 │       ├── arithmetic.h                 # Dialect declaration
 │       ├── arithmeticop.h               # Operation class declarations & BytecodeOpInterface include
-│       ├── arithmeticops.td             # Active TableGen dialect & op definitions (addop, mulop, addcmulop, fusedaddmulop, powerop)
+│       ├── arithmeticops.td             # Active TableGen dialect & op definitions (addop, mulop, addcmulop, fusedaddmulop, powerop, reduceminop)
 │       ├── ArithmeticOpsFusion.h        # Operator fusion pattern population declaration
 │       ├── ArithmeticOpsLowering.h      # Conversion pattern population declaration
 │       ├── Passes.h                     # Pass declarations & registration hooks
@@ -38,12 +38,12 @@ arithmetic-opt/
 │       └── CMakeLists.txt               # mlir-tblgen code generation targets
 ├── lib/
 │   └── arithmeticops/
-│       ├── arithmetic.cpp               # Dialect initialization, materializeConstant, and Arith/Math/Tensor dependentDialects
+│       ├── arithmetic.cpp               # Dialect initialization, materializeConstant, and Arith/Math/Tensor/Linalg dependentDialects
 │       ├── arithmeticop.cpp             # Operation verifiers, fold() methods, and OpRewritePatterns
 │       ├── ArithmeticOpsFusion.cpp      # OpRewritePatterns fusing mul + add -> fusedaddmul
-│       ├── ArithmeticOpsLowering.cpp    # OpConversionPatterns (add, mul, addcmul, fusedaddmul, power -> arith, math & tensor)
+│       ├── ArithmeticOpsLowering.cpp    # OpConversionPatterns (add, mul, addcmul, fusedaddmul, power, reduce_min -> arith, math, tensor & linalg)
 │       ├── Passes.cpp                   # FuseArithmeticOpsPass & ConvertArithmeticOpsToStandardPass implementations
-│       └── CMakeLists.txt               # MLIRArithmeticOps static library target (links MLIRArithDialect, MLIRMathDialect, MLIRTensorDialect)
+│       └── CMakeLists.txt               # MLIRArithmeticOps static library target (links MLIRArithDialect, MLIRMathDialect, MLIRTensorDialect, MLIRLinalgDialect)
 ├── plugin/
 │   ├── ArithmeticOpsPlugin.cpp          # Out-of-tree DialectPlugin & PassPlugin entry points (ArithmeticOpsPlugin.so)
 │   └── CMakeLists.txt                   # Shared plugin library target
@@ -58,6 +58,8 @@ arithmetic-opt/
 │   │   ├── mul.mlir                     # Scalar/tensor mul lowering tests
 │   │   ├── addcmul.mlir                 # Tensor addcmul lowering tests
 │   │   ├── power.mlir                   # Polymorphic power lowering (math.powf/ipowi), type promotion & verifier diagnostic tests
+│   │   ├── reducemin.mlir               # reduce_min lowering (linalg.fill, linalg.reduce, tensor.expand_shape) tests
+│   │   ├── reducemin-invalid.mlir       # reduce_min negative verifier diagnostic tests (--verify-diagnostics)
 │   │   ├── fuse_addmul.mlir             # mul + add -> fusedaddmul fusion & lowering tests
 │   │   ├── canonicalize_add.mlir        # addop folding (x + 0) & AddSelf (x + x -> x * 2) tests
 │   │   ├── canonicalize_mul.mlir        # mulop folding (x * 1 -> x, x * 0 -> 0) tests
@@ -70,7 +72,8 @@ arithmetic-opt/
 │       ├── fusedAddMul.py               # Direct fusedaddmul JIT execution & PyTorch check
 │       ├── add_mul_fusion.py            # End-to-end fusion pass + JIT execution & PyTorch check
 │       ├── power.py                     # Randomized JIT execution across (tensor, tensor), (tensor, scalar), and (scalar, tensor)
-│       └── power_hardcoded_doc_val.py   # PyTorch documentation reference examples for torch.pow cross-verified via JIT
+│       ├── power_hardcoded_doc_val.py   # PyTorch documentation reference examples for torch.pow cross-verified via JIT
+│       └── reducemin.py                 # Single/multi-axis & negative-axis reduce_min JIT execution (with keepdims) & torch.amin check
 └── tools/
     ├── arithmetic-opt.cpp               # Standalone MLIR optimizer driver
     └── CMakeLists.txt                   # arithmetic-opt executable target
@@ -80,7 +83,7 @@ arithmetic-opt/
 
 ## Active Operations, Fusion, Folding & Canonicalization
 
-The active build defines **`addop`**, **`mulop`**, **`addcmulop`**, **`fusedaddmulop`**, and **`powerop`**, with `dependentDialects = ["mlir::arith::ArithDialect", "mlir::math::MathDialect", "mlir::tensor::TensorDialect"]` and `hasConstantMaterializer = 1` declared on the dialect so `--canonicalize` and lowering passes can materialize `arith.constant`, `arith`, `math`, and `tensor` operations seamlessly.
+The active build defines **`addop`**, **`mulop`**, **`addcmulop`**, **`fusedaddmulop`**, **`powerop`**, and **`reduceminop`**, with `dependentDialects = ["mlir::arith::ArithDialect", "mlir::math::MathDialect", "mlir::tensor::TensorDialect", "mlir::linalg::LinalgDialect"]` and `hasConstantMaterializer = 1` declared on the dialect so `--canonicalize` and lowering passes can materialize `arith.constant`, `arith`, `math`, `tensor`, and `linalg` operations seamlessly.
 
 Canonicalization uses a **hybrid `fold()` + `OpRewritePattern` architecture**:
 * **`fold()` (`hasFolder = 1`):** Handles in-place identity and zero simplifications that return an existing SSA operand or a constant attribute materialized via `arithmeticops::materializeConstant` (`arith.constant`).
@@ -93,6 +96,7 @@ Canonicalization uses a **hybrid `fold()` + `OpRewritePattern` architecture**:
 | **`fusedaddmulop`** | `arithmeticops.fusedaddmul`<br>`(a * b) + c` | `[Pure, SameOperandsAndResultType]`<br>`a, b, c`: `I32, F32, I32Tensor, F32Tensor` | • Produced by `--fuse-arithmetic-ops` from `mul` + `add` chains (when `mul` has a single `add` user) | *(Fused target op)* | Lowered to `arith.muli`/`mulf` + `arith.addi`/`addf` |
 | **`addcmulop`** | `arithmeticops.addcmul`<br>`input + value * (tensor1 * tensor2)` | `[Pure, AllShapesMatch, AllElementTypesMatch]`<br>`input, tensor1, tensor2`: `I32Tensor, F32Tensor`<br>`value`: `I32, F32` | • **Fold:** `input + 0 * (t1 * t2) -> input`<br>• **Fold:** `input + val * (dense<0> * t2) -> input`<br>• **Fold:** `input + val * (t1 * dense<0>) -> input` | • **`Input_Zero`:** `dense<0> + val * (t1 * t2) -> splat(val) * (t1 * t2)`<br>• **`Value_One`:** `input + 1 * (t1 * t2) -> input + (t1 * t2)`<br>• **`Tensor1_One`:** `input + val * (dense<1> * t2) -> input + (splat(val) * t2)`<br>• **`Tensor2_One`:** `input + val * (t1 * dense<1>) -> input + (splat(val) * t1)` | Lowered to `tensor.splat` + `arith.muli`/`mulf` + `arith.addi`/`addf` |
 | **`powerop`** | `arithmeticops.power`<br>`self ^ exponent` | `[Pure]`<br>`self, exponent`: `ScalarOrTensor` (`AnySignlessInteger`, `AnyFloat`, `RankedTensorOf<...>`)<br>`out`: `RankedTensorOf<[AnySignlessInteger, AnyFloat]>` | • **Fold:** `dense<1> ^ exponent -> dense<1>` (with type promotion)<br>• **Fold:** `self ^ 0` or `self ^ dense<0> -> dense<1>` | • **Custom `verify()`:** Requires at least one tensor operand, matching tensor shapes with `out`, rejects float inputs when `out` is integer, and rejects compile-time negative integer exponents when `out` is integer | • Casts operands (`sitofp`, `extf`, `truncf`, `bf16<->f16` via `f32`, `extsi`, `trunci`) & splats scalar operands via `tensor.splat`<br>• Lowers to `math.powf` (float output) or `math.ipowi` (integer output) |
+| **`reduceminop`** | `arithmeticops.reduce_min`<br>`min(input_tensor, axis, keepdims)` | `[Pure, AllElementTypesMatch<["input_tensor", "out"]>]`<br>`input_tensor, out`: `RankedTensorOf<[AnySignlessInteger, AnyFloat]>`<br>`axis`: `OptionalAttr<DenseI64ArrayAttr>`<br>`keepdims`: `BoolAttr` | *(Reduction target op)* | • **Custom `verify()`:** Normalizes negative axes (`axis + rank`), checks bounds (`[-rank, rank)`), rejects duplicate axes, and validates `out` shape against reduced dimensions (`1` when `keepdims = true`, dropped when `keepdims = false`) | • Initializes output buffer with `+inf` (floats) or signed `MAX` (integers) via `tensor.empty` + `linalg.fill`<br>• Lowers reduction to `linalg.reduce` with `arith.minimumf` / `arith.minsi`<br>• Inserts `tensor.expand_shape` when `keepdims = true` |
 
 > **Archived Prototypes (`archive/`):** Earlier experimental ODS operations (`add_broadcasting_op`, `mul_broadcasting_op`, and `WeightedAddOp`) and their parse-only `.mlir` files are preserved in `archive/` outside the active CMake build tree.
 
@@ -149,16 +153,19 @@ $HOME/mlir/llvm-project/build/bin/llvm-lit -v build/lit_tests/mlir/
 $HOME/mlir/llvm-project/build/bin/llvm-lit -v build/lit_tests/python/
 
 # Run individual test files (pass -a to print stdout even on pass)
-$HOME/mlir/llvm-project/build/bin/llvm-lit -v build/lit_tests/mlir/power.mlir
-$HOME/mlir/llvm-project/build/bin/llvm-lit -va build/lit_tests/python/power_hardcoded_doc_val.py
+$HOME/mlir/llvm-project/build/bin/llvm-lit -v build/lit_tests/mlir/reducemin.mlir
+$HOME/mlir/llvm-project/build/bin/llvm-lit -va build/lit_tests/python/reducemin.py
 ```
 
 ### 3. Run an Individual `FileCheck` Pipeline Manually
 
 ```bash
-./build/bin/arithmetic-opt lit_tests/mlir/power.mlir \
-  --convert-arithmeticops-to-standard -split-input-file -verify-diagnostics \
-  | $HOME/mlir/llvm-project/build/bin/FileCheck lit_tests/mlir/power.mlir
+./build/bin/arithmetic-opt lit_tests/mlir/reducemin.mlir \
+  --convert-arithmeticops-to-standard \
+  | $HOME/mlir/llvm-project/build/bin/FileCheck lit_tests/mlir/reducemin.mlir
+
+./build/bin/arithmetic-opt lit_tests/mlir/reducemin-invalid.mlir \
+  --split-input-file --verify-diagnostics
 ```
 
 ---
@@ -184,14 +191,17 @@ Simplify algebraic identities and fold constant zero/one operands across `add`, 
 ./build/bin/arithmetic-opt lit_tests/mlir/canonicalize_power.mlir --canonicalize
 ```
 
-### 3. Fuse, Canonicalize, and Lower `arithmeticops` to Standard `arith`, `math` & `tensor` Dialects
+### 3. Fuse, Canonicalize, and Lower `arithmeticops` to Standard `arith`, `math`, `tensor` & `linalg` Dialects
 
-Run `--fuse-arithmetic-ops` and `--canonicalize` first to simplify and fuse operations, then convert remaining `arithmeticops` operations into `arith`, `math`, and `tensor` dialect ops:
+Run `--fuse-arithmetic-ops` and `--canonicalize` first to simplify and fuse operations, then convert remaining `arithmeticops` operations into `arith`, `math`, `tensor`, and `linalg` dialect ops:
 
 ```bash
 ./build/bin/arithmetic-opt lit_tests/mlir/fuse_addmul.mlir \
   --fuse-arithmetic-ops \
   --canonicalize \
+  --convert-arithmeticops-to-standard
+
+./build/bin/arithmetic-opt lit_tests/mlir/reducemin.mlir \
   --convert-arithmeticops-to-standard
 
 ./build/bin/arithmetic-opt lit_tests/mlir/power.mlir \
@@ -228,11 +238,11 @@ To run an individual Python test directly (printing outputs) or pipe through `Fi
 
 ```bash
 PYTHONPATH=$HOME/mlir/llvm-project/build/tools/mlir/python_packages/mlir_core \
-  python lit_tests/python/power_hardcoded_doc_val.py
+  python lit_tests/python/reducemin.py
 
 PYTHONPATH=$HOME/mlir/llvm-project/build/tools/mlir/python_packages/mlir_core \
-  python lit_tests/python/power.py | \
-  $HOME/mlir/llvm-project/build/bin/FileCheck lit_tests/python/power.py
+  python lit_tests/python/reducemin.py | \
+  $HOME/mlir/llvm-project/build/bin/FileCheck lit_tests/python/reducemin.py
 
 # Run standalone PyTorch out= parity reference check for all accepted/rejected powerop combos
 python scripts/check_torch_pow_all_combos.py

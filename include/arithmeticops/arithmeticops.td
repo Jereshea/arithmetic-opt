@@ -87,3 +87,19 @@ def powerop : Op<arithmeticops, "power", [Pure]> {
   let hasVerifier = 1;
   let hasFolder = 1;
 }
+
+def reduceminop : Op<arithmeticops, "reduce_min", [Pure, AllElementTypesMatch<["input_tensor", "out"]>]> {
+  let summary = "Replicates the functionality of tf.math.reduce_min";
+  let description = [{
+    Parameters:
+    input_tensor	The tensor to reduce. Should have real numeric type. 
+    axis	The dimensions to reduce. If None (the default), reduces all dimensions. Must be in the range [-rank(input_tensor),rank(input_tensor)].
+    keepdims	If true, retains reduced dimensions with length 1.
+    name	A name for the operation (optional).
+  }];
+  // We take 'axis' as 'DenseI64ArrayAttr' because downstream linalg::ReduceOp also takes ArrayRef<int64_t>, so DenseI64ArrayAttr passes straight through with zero casting (extsi/trunci) needed in lowering.
+  // If we accept all formats then lowering should be handled to convert exti so it passes to linalg
+  let arguments = (ins RankedTensorOf<[AnySignlessInteger, AnyFloat]>:$input_tensor, OptionalAttr<DenseI64ArrayAttr>:$axis, DefaultValuedAttr<BoolAttr, "false">:$keepdims);
+  let results = (outs RankedTensorOf<[AnySignlessInteger, AnyFloat]>:$out);
+  let hasVerifier = 1;
+}

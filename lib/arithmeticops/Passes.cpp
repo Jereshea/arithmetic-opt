@@ -3,6 +3,7 @@
 #include "arithmeticops/arithmetic.h"
 #include "arithmeticops/arithmeticop.h"
 #include "arithmeticops/ArithmeticOpsFusion.h"
+#include "mlir/Dialect/Linalg/IR/Linalg.h"
 
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -30,11 +31,12 @@ struct ConvertArithmeticOpsToStandardPass
     ModuleOp module = getOperation();
 
     ConversionTarget target(*context);
-    target.addLegalDialect<arith::ArithDialect, tensor::TensorDialect, math::MathDialect>();
+    target.addLegalDialect<arith::ArithDialect, tensor::TensorDialect, math::MathDialect, linalg::LinalgDialect, tensor::TensorDialect>();
     target.addIllegalOp<arithmetic::addop, arithmetic::mulop,
                         arithmetic::addcmulop,
                         arithmetic::fusedAddMulop,
-                        arithmetic::powerop>();
+                        arithmetic::powerop,
+                        arithmetic::reduceminop>();
 
     RewritePatternSet patterns(context);
     arithmetic::populateArithmeticOpsToStandardConversionPatterns(patterns);

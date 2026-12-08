@@ -9,6 +9,7 @@
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "mlir/IR/TypeUtilities.h"
 #include "mlir/Transforms/DialectConversion.h"
+#include "mlir/Dialect/Linalg/IR/Linalg.h"
 
 using namespace mlir;
 
@@ -283,6 +284,114 @@ struct PowerOpConverter : public OpConversionPattern<arithmetic::powerop> {
   }
 };
 
+struct ReduceMinOpConverter
+    : public OpConversionPattern<arithmetic::reduceminop> {
+  using OpConversionPattern<arithmetic::reduceminop>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arithmetic::reduceminop op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+
+    // Lowers: arithmetic.reduce_min -> linalg.reduce
+    // Docs: https://mlir.llvm.org/docs/Dialects/Linalg/#linalgreduce-linalgreduceop
+    // Op def: https://github.com/llvm/llvm-project/blob/c1568852c9bb4fb6744014b44573f4f30892bf0a/mlir/include/mlir/Dialect/Linalg/IR/LinalgStructuredOps.td#L364
+    // Prepare the required operands (inputs, initialized outs accumulator, sorted
+    // reduction dimensions, and combiner region) before constructing linalg::ReduceOp.
+
+    // Operands: inputs
+    Value input = adaptor.getInputTensor();
+
+    Location loc = op.getLoc();
+    auto inType = cast<RankedTensorType>(input.getType());
+    Type elemType = inType.getElementType();
+    int64_t rank = inType.getRank();
+
+    // Operands: initialized outs accumulator (scalar identity value)
+    Value initScalar;
+    if (isa<FloatType>(elemType)) {
+      auto floatType = cast<FloatType>(elemType);
+      APFloat posInf =
+          APFloat::getInf(floatType.getFloatSemantics(), false);
+      FloatAttr initAttr = rewriter.getFloatAttr(floatType, posInf);
+      initScalar = arith::ConstantOp::create(rewriter, loc, initAttr);
+    } else if (isa<IntegerType>(elemType)) {
+      auto intType = cast<IntegerType>(elemType);
+      APInt maxSigned = APInt::getSignedMaxValue(intType.getWidth());
+      IntegerAttr initAttr = rewriter.getIntegerAttr(intType, maxSigned);
+      initScalar = arith::ConstantOp::create(rewriter, loc, initAttr);
+    } else {
+      return rewriter.notifyMatchFailure(op, "unsupported element type");
+    }
+
+    // Operands: sorted reduction dimensions
+    SmallVector<int64_t> dims;
+    SmallVector<bool> isReduced(rank, false);
+
+    if (auto axisAttr = op.getAxis()) {
+      for (int64_t rawAxis : *axisAttr) {
+        int64_t normAxis = rawAxis < 0 ? rawAxis + rank : rawAxis;
+        dims.push_back(normAxis);
+        isReduced[normAxis] = true;
+      }
+      llvm::sort(dims); // linalg.reduce needs this in sorted order
+    } else {
+      for (int64_t i = 0; i < rank; ++i) {
+        dims.push_back(i);
+        isReduced[i] = true;
+      }
+    }
+
+    // Build reduced shape & fill the accumulator tensor with +inf or INT_MAX
+    SmallVector<int64_t> reducedShape;
+    for (int64_t i = 0; i < rank; ++i) {
+      if (!isReduced[i])
+        reducedShape.push_back(inType.getDimSize(i));
+    }
+
+    Value emptyTensor =
+        tensor::EmptyOp::create(rewriter, loc, reducedShape, elemType);
+    Value filledTensor =
+        linalg::FillOp::create(rewriter, loc, ValueRange{initScalar},
+                               ValueRange{emptyTensor})
+            .getResult(0);
+
+    // Construct linalg.reduce with scalar min combiner region
+    linalg::ReduceOp reduceOp = linalg::ReduceOp::create(
+        rewriter, loc,
+        /*inputs=*/ValueRange{input},
+        /*inits=*/ValueRange{filledTensor},
+        /*dimensions=*/dims,
+        /*bodyBuilder=*/
+        [&](OpBuilder &b, Location nestedLoc, ValueRange args) {
+          Value minVal;
+          if (isa<FloatType>(elemType)) {
+            minVal = arith::MinimumFOp::create(b, nestedLoc, args[0], args[1]);
+          } else {
+            minVal = arith::MinSIOp::create(b, nestedLoc, args[0], args[1]);
+          }
+          linalg::YieldOp::create(b, nestedLoc, minVal);
+        });
+
+    Value result = reduceOp.getResult(0);
+
+    // Re-insert size-1 axes if keepdims == true
+    if (op.getKeepdims() && rank > 0) {
+      RankedTensorType reducedType = cast<RankedTensorType>(result.getType());
+      RankedTensorType outType = cast<RankedTensorType>(op.getOut().getType());
+      std::optional<SmallVector<ReassociationIndices>> reassociation =
+          getReassociationIndicesForReshape(reducedType, outType);
+      if (!reassociation)
+        return rewriter.notifyMatchFailure(
+            op, "failed to compute reassociation for keepdims");
+
+      result = tensor::ExpandShapeOp::create(rewriter, loc, outType, result,
+                                             *reassociation);
+    }
+
+    rewriter.replaceOp(op, result);
+    return success();
+    }
+  };
 } // namespace
 
 void arithmetic::populateArithmeticOpsToStandardConversionPatterns(
@@ -292,5 +401,5 @@ void arithmetic::populateArithmeticOpsToStandardConversionPatterns(
   patterns.add<AddcMulOpConverter>(patterns.getContext());
   patterns.add<FusedAddMulOpConverter>(patterns.getContext());
   patterns.add<PowerOpConverter>(patterns.getContext());
-
+  patterns.add<ReduceMinOpConverter>(patterns.getContext());
 }
